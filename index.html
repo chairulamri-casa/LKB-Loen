@@ -223,6 +223,11 @@
   #printSheet{display:none;font-family:'Segoe UI','Century Gothic',Calibri,Arial,sans-serif;color:#232A21;}
   #printSheet table.tbl-lampiran{table-layout:fixed;}
   #printSheet table.tbl-lampiran td{word-wrap:break-word;overflow-wrap:break-word;}
+  #printSheet table.tbl-lampiran th:nth-child(1),
+  #printSheet table.tbl-lampiran th:nth-child(2),
+  #printSheet table.tbl-lampiran th:nth-child(3),
+  #printSheet table.tbl-lampiran th:nth-child(5),
+  #printSheet table.tbl-lampiran td:nth-child(1){white-space:nowrap;padding-left:4px;padding-right:4px;overflow:hidden;}
   #printSheet table{width:100%;border-collapse:collapse;font-size:10.3px;}
   #printSheet th, #printSheet td{border:1px solid #000;padding:6px 8px;vertical-align:top;text-align:left;}
   #printSheet th{background:#0B4632;color:#fff;font-size:9px;text-transform:uppercase;letter-spacing:.04em;font-weight:700;text-align:center;padding:8px;}
@@ -246,6 +251,8 @@
     body *{visibility:hidden;}
     #printSheet, #printSheet *{visibility:visible;}
     #printSheet{display:block;position:absolute;top:0;left:0;width:100%;padding:14mm 12mm;}
+    #printSheet table tr{page-break-inside:avoid;break-inside:avoid;}
+    #printSheet thead{display:table-header-group;}
   }
 </style>
 </head>
@@ -1890,6 +1897,7 @@
     const namaKabid=document.getElementById('fNamaKabid').value||'[Nama Kepala Bidang]', nipKabid=document.getElementById('fNipKabid').value||'[NIP Kepala Bidang]';
 
     let no=1, bodyRows='';
+    const noByRid = new Map();
     SECTIONS.forEach(sec=>{
       const rowsWithRealisasi = Array.from(document.querySelectorAll(`tbody[data-body="${sec.id}"] tr`))
         .filter(tr=> (Number(tr.querySelector('[data-f="real"]').value)||0) > 0);
@@ -1901,6 +1909,7 @@
         const satuan=tr.querySelector('[data-f="satuan"]').value, link=tr.querySelector('[data-f="link"]').value.trim();
         const s=statusFor(target, real);
         bodyRows += `<tr><td style="text-align:center;">${no}</td><td>${esc(uraian)}</td><td style="text-align:center;">${esc(target)}</td><td style="text-align:center;">${esc(real)}</td><td style="text-align:center;">${esc(satuan)}</td><td>${link?linkify(link):'[Link Drive Bukti]'}</td><td style="text-align:center;">${s.label}</td></tr>`;
+        noByRid.set(tr.getAttribute('data-rid'), no);
         no++;
       });
     });
@@ -1916,14 +1925,13 @@
     if(monthEntries.length){
       let logRows='';
       [...monthEntries].sort((a,b)=>(a.tanggalMulai||'').localeCompare(b.tanggalMulai||'')).forEach(entry=>{
-        const tr=document.querySelector(`tr[data-rid="${entry.rowId}"]`);
-        const kategori=tr?tr.querySelector('[data-f="uraian"]').value.trim():'[kategori dihapus]';
+        const refNo = noByRid.get(entry.rowId);
         const sec=SECTIONS.find(s=>s.id===entry.sectionId);
         const rincianText=entry.rincian||entry.catatan||'-';
         const catatanText=entry.rincian?(entry.catatan||'-'):'-';
-        logRows += `<tr><td>${esc(formatTanggal(entry.tanggalMulai,entry.tanggalSelesai))}</td><td style="text-align:center;">${sec?sec.roman:'-'}</td><td>${esc(kategori)}</td><td>${esc(rincianText)}</td><td style="text-align:center;">${esc(entry.jumlah)}</td><td>${linkify(catatanText)}</td></tr>`;
+        logRows += `<tr><td style="text-align:center;vertical-align:middle;">${esc(formatTanggal(entry.tanggalMulai,entry.tanggalSelesai))}</td><td style="text-align:center;vertical-align:middle;font-weight:700;">${sec?sec.roman:'-'}</td><td style="text-align:center;vertical-align:middle;font-weight:700;">${refNo!=null?refNo:'-'}</td><td>${esc(rincianText)}</td><td style="text-align:center;vertical-align:middle;font-weight:700;">${esc(entry.jumlah)}</td><td>${linkify(catatanText)}</td></tr>`;
       });
-      lampiranHtml = `<p class="lamp-title">LAMPIRAN — RINCIAN CATATAN KERJA HARIAN</p><table class="tbl-lampiran"><colgroup><col style="width:9%;"><col style="width:4%;"><col style="width:15%;"><col style="width:33%;"><col style="width:4%;"><col style="width:35%;"></colgroup><thead><tr><th>Tanggal</th><th>Kat.</th><th>Kategori Tugas</th><th>Uraian Kegiatan</th><th>Jml</th><th>Eviden/Catatan</th></tr></thead><tbody>${logRows}</tbody></table>`;
+      lampiranHtml = `<p class="lamp-title">LAMPIRAN — RINCIAN CATATAN KERJA HARIAN</p><table class="tbl-lampiran"><colgroup><col style="width:15%;"><col style="width:6%;"><col style="width:5%;"><col style="width:36%;"><col style="width:6%;"><col style="width:32%;"></colgroup><thead><tr><th>Tanggal</th><th>Kat.</th><th>No.</th><th>Uraian Kegiatan</th><th>Jml</th><th>Eviden/Catatan</th></tr></thead><tbody>${logRows}</tbody></table><p style="font-size:9px;color:#6B6252;margin:4px 0 0;font-style:italic;">* Kolom "No." merujuk ke nomor Kategori Tugas pada tabel di atas.</p>`;
     }
 
     const fotoHtml = await buildFotoAppendixHtml(monthEntries);
@@ -2057,6 +2065,10 @@
   table:not(.pid):not(.sig) th{ background-color:#0B4632; color:#FFFFFF; font-size:9pt; text-transform:uppercase; font-weight:bold; letter-spacing:0.3pt; text-align:center; }
   table.tbl-lampiran{ table-layout:fixed; }
   table.tbl-lampiran td{ word-wrap:break-word; }
+  table.tbl-lampiran th:nth-child(1), table.tbl-lampiran th:nth-child(2), table.tbl-lampiran th:nth-child(3), table.tbl-lampiran th:nth-child(5),
+  table.tbl-lampiran td:nth-child(1){ white-space:nowrap; padding-left:4pt; padding-right:4pt; }
+  table tr{ page-break-inside:avoid; }
+  table thead{ display:table-header-group; }
   tr.grp-row td{ background-color:#B0812B; color:#FFFFFF; font-weight:bold; text-transform:uppercase; font-size:9.5pt; letter-spacing:0.3pt; }
   table.sig{ margin-top:28pt; }
   table.sig td{ border:none; text-align:center; font-size:10.8pt; vertical-align:top; padding:0 8pt; color:#232A21; line-height:1.3; }

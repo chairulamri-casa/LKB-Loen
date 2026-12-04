@@ -221,6 +221,8 @@
 
   /* ---------- Print sheet ---------- */
   #printSheet{display:none;font-family:'Segoe UI','Century Gothic',Calibri,Arial,sans-serif;color:#232A21;}
+  #printSheet table.tbl-lampiran{table-layout:fixed;}
+  #printSheet table.tbl-lampiran td{word-wrap:break-word;overflow-wrap:break-word;}
   #printSheet table{width:100%;border-collapse:collapse;font-size:10.3px;}
   #printSheet th, #printSheet td{border:1px solid #000;padding:6px 8px;vertical-align:top;text-align:left;}
   #printSheet th{background:#0B4632;color:#fff;font-size:9px;text-transform:uppercase;letter-spacing:.04em;font-weight:700;text-align:center;padding:8px;}
@@ -347,11 +349,21 @@
         </div>
 
         <div><label>Jumlah Realisasi</label><input type="number" id="logJumlah" value="1" min="0" step="1"></div>
-        <div><label>Link Eviden Google Drive (opsional)</label><input type="text" id="logCatatan" placeholder="https://drive.google.com/…"></div>
+        <div class="full">
+          <label>Link/Dokumen Eviden (opsional)</label>
+          <input type="text" id="logCatatan" placeholder="https://drive.google.com/… (atau upload langsung di bawah)">
+          <div style="margin-top:8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <label class="btn btn-ghost" for="logDokumen" style="margin:0;cursor:pointer;font-size:12.5px;padding:8px 14px;">📎 Upload Dokumen (PDF/Word/dll)</label>
+            <input type="file" id="logDokumen" style="display:none;">
+            <span class="hint" id="dokumenUploadStatus" style="margin:0;"></span>
+          </div>
+          <p class="hint" style="margin-top:4px;">Upload di sini otomatis mengisi kolom link di atas — tidak perlu lagi ke Google Drive manual.</p>
+        </div>
 
         <div class="full">
           <label>Foto Eviden (opsional)</label>
           <input type="file" id="logFoto" accept="image/*">
+          <p class="hint" style="margin-top:4px;">Hanya untuk gambar (JPG/PNG). Untuk PDF/Word/dokumen lain, gunakan kolom "Link Eviden Google Drive" di atas.</p>
           <div class="photo-preview-box" id="photoPreviewBox" style="display:none;">
             <img id="photoPreviewImg" src="" alt="">
             <button type="button" class="photo-remove-btn" id="btnRemovePhoto">Hapus foto ini</button>
@@ -385,6 +397,13 @@
     <!-- PANEL C: CAPAIAN KINERJA -->
     <section class="panel" id="panelCapaian" data-panel="capaian" style="display:none;">
       <p class="panel-title"><span class="roman">C</span> Capaian Kinerja Bulanan</p>
+      <div class="actions no-print" style="margin-bottom:16px;align-items:center;">
+        <select id="copySourceMonthSelect" style="max-width:220px;">
+          <option value="">— Pilih bulan sumber —</option>
+        </select>
+        <button class="btn btn-gold" id="btnCopyCategories" type="button">📋 Salin Kategori dari Bulan Itu</button>
+        <span class="hint" id="copyCategoriesStatus" style="margin:0;"></span>
+      </div>
       <div id="sectionsHost"></div>
     </section>
 
@@ -404,6 +423,14 @@
         <button class="btn btn-gold" id="btnWfhPrint">🗓️ Cetak Laporan WFH</button>
         <button class="btn btn-ghost" id="btnWfhWord">📝 Unduh Word WFH (.doc)</button>
       </div>
+
+      <div class="field-divider" style="margin-top:26px;">Import Data Lama (Sekali Pakai)</div>
+      <p class="hint" style="margin-top:8px;">Punya berkas backup (.json) dari aplikasi Buku LKB versi lama (offline)? Import di sini untuk memasukkan RHK, Kategori Tugas, catatan harian, dan foto dari berkas itu ke sistem cloud ini — tanpa menimpa data yang sudah ada di sini (aman dijalankan berkali-kali).</p>
+      <div class="actions no-print">
+        <button class="btn btn-gold" id="btnImportLegacy" type="button">📥 Import dari Backup Lama (.json)</button>
+        <input type="file" id="legacyFileInput" accept="application/json,.json" style="display:none;">
+      </div>
+      <p class="hint" id="importLegacyStatus"></p>
 
       <p class="hint" style="text-align:center;margin-top:22px;">Data tersimpan di Supabase (cloud pribadi Anda) — bukan di perangkat ini.</p>
     </section>
@@ -567,6 +594,15 @@
   function rid(){ return 'r'+Date.now().toString(36)+Math.random().toString(36).slice(2,7); }
   function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
   function sanitizeFilename(s){ return String(s==null?'':s).replace(/[\\/:*?"<>|]/g,'').trim(); }
+  function linkify(text){
+    // Kalau teksnya berupa URL (http/https), ubah jadi hyperlink beneran (bisa diklik
+    // di hasil Cetak/PDF maupun Word). Kalau bukan URL, tampilkan sebagai teks biasa.
+    const t = String(text==null?'':text).trim();
+    if(/^https?:\/\/\S+$/i.test(t)){
+      return `<a href="${esc(t)}" target="_blank" rel="noopener" style="color:#146354;text-decoration:underline;word-break:break-all;">${esc(t)}</a>`;
+    }
+    return esc(t);
+  }
 
   function setSaveStatus(text){
     const el = document.getElementById('saveStatus');
@@ -1230,11 +1266,47 @@
     }
   });
 
+  function sanitizeStorageName(name){
+    return name.replace(/[^a-zA-Z0-9.\-_]+/g, '_');
+  }
+
+  document.getElementById('logDokumen').addEventListener('change', async (e)=>{
+    const file = e.target.files[0];
+    if(!file) return;
+    const statusEl = document.getElementById('dokumenUploadStatus');
+    if(file.size > 20*1024*1024){
+      alert(`Berkas "${file.name}" terlalu besar (maks. 20MB). Coba kompres dulu atau pakai Google Drive untuk berkas sebesar ini.`);
+      e.target.value = '';
+      return;
+    }
+    statusEl.textContent = 'Mengupload…';
+    try{
+      const path = `${currentUser.id}/${Date.now()}-${sanitizeStorageName(file.name)}`;
+      const { error } = await sb.storage.from('lkb-dokumen').upload(path, file, {upsert:true});
+      if(error) throw error;
+      const { data } = sb.storage.from('lkb-dokumen').getPublicUrl(path);
+      document.getElementById('logCatatan').value = data.publicUrl;
+      statusEl.textContent = `✅ Terupload: ${file.name}`;
+    }catch(err){
+      statusEl.textContent = '';
+      alert('Gagal upload dokumen: ' + (err.message||'coba lagi.'));
+    }
+    e.target.value = '';
+  });
+
   document.getElementById('logFoto').addEventListener('change', async (e)=>{
     const file = e.target.files[0];
     if(!file) return;
     const captionWrap = document.getElementById('fotoCaptionWrap');
     const captionInput = document.getElementById('logFotoCaption');
+
+    if(!file.type || !file.type.startsWith('image/')){
+      alert(`Berkas "${file.name}" bukan gambar (${file.type||'tipe tidak dikenali'}).\n\nKolom "Foto Eviden" hanya menerima JPG/PNG. Untuk PDF/Word/dokumen lain, upload dulu ke Google Drive lalu tempel link-nya di kolom "Link Eviden Google Drive".`);
+      e.target.value = '';
+      setSaveStatus('Foto tidak disimpan — berkas bukan gambar.');
+      return;
+    }
+
     try{
       setSaveStatus('Memproses foto…');
       const blob = await compressImageAuto(file);
@@ -1249,6 +1321,8 @@
       }
       setSaveStatus('Foto siap dilampirkan.');
     }catch(err){
+      alert(`Gagal memproses berkas "${file.name}" sebagai foto. Coba pilih foto lain (JPG/PNG).`);
+      e.target.value = '';
       setSaveStatus('Foto gagal diproses, coba pilih foto lain.');
     }
   });
@@ -1438,7 +1512,7 @@
         <td>${esc(kategori)}</td>
         <td>${esc(rincianText)}</td>
         <td style="text-align:center;">${esc(entry.jumlah)}</td>
-        <td>${entry.hasPhoto? `<span class="photo-flag" data-view-photo="${entry.id}">📷 Lihat foto</span><br>`:''}${esc(catatanText)}</td>
+        <td>${entry.hasPhoto? `<span class="photo-flag" data-view-photo="${entry.id}">📷 Lihat foto</span><br>`:''}${linkify(catatanText)}</td>
         <td style="white-space:nowrap;">
           <button class="edit-btn" data-edit-log="${entry.id}" title="Edit" type="button">✎</button>
           <button class="row-del no-print" data-del-log="${entry.id}" title="Hapus" type="button">✕</button>
@@ -1738,8 +1812,8 @@
           const rowId = tr.dataset.rid;
           const entriesForRow = dailyLog.filter(en=>en.rowId===rowId && en.catatan && en.catatan.trim());
           let any=false;
-          if(linkKategori){ evRows+=`<tr><td>${kategori}</td><td style="text-align:center;">Umum</td><td>${esc(linkKategori)}</td></tr>`; any=true; }
-          entriesForRow.forEach(en=>{ evRows+=`<tr><td>${kategori}</td><td style="text-align:center;">${esc(formatTanggal(en.tanggalMulai,en.tanggalSelesai))}</td><td>${esc(en.catatan.trim())}</td></tr>`; any=true; });
+          if(linkKategori){ evRows+=`<tr><td>${kategori}</td><td style="text-align:center;">Umum</td><td>${linkify(linkKategori)}</td></tr>`; any=true; }
+          entriesForRow.forEach(en=>{ evRows+=`<tr><td>${kategori}</td><td style="text-align:center;">${esc(formatTanggal(en.tanggalMulai,en.tanggalSelesai))}</td><td>${linkify(en.catatan.trim())}</td></tr>`; any=true; });
           if(!any) evRows+=`<tr><td>${kategori}</td><td style="text-align:center;">-</td><td style="color:#888;font-style:italic;">Belum ada link eviden</td></tr>`;
         });
         bodyHtml += `<table><thead><tr><th>Kategori Tugas</th><th style="width:90px;">Tanggal</th><th>Link Bukti Dukung</th></tr></thead><tbody>${evRows}</tbody></table>`;
@@ -1826,7 +1900,7 @@
         const target=tr.querySelector('[data-f="target"]').value, real=tr.querySelector('[data-f="real"]').value;
         const satuan=tr.querySelector('[data-f="satuan"]').value, link=tr.querySelector('[data-f="link"]').value.trim();
         const s=statusFor(target, real);
-        bodyRows += `<tr><td style="text-align:center;">${no}</td><td>${esc(uraian)}</td><td style="text-align:center;">${esc(target)}</td><td style="text-align:center;">${esc(real)}</td><td style="text-align:center;">${esc(satuan)}</td><td>${esc(link)||'[Link Drive Bukti]'}</td><td style="text-align:center;">${s.label}</td></tr>`;
+        bodyRows += `<tr><td style="text-align:center;">${no}</td><td>${esc(uraian)}</td><td style="text-align:center;">${esc(target)}</td><td style="text-align:center;">${esc(real)}</td><td style="text-align:center;">${esc(satuan)}</td><td>${link?linkify(link):'[Link Drive Bukti]'}</td><td style="text-align:center;">${s.label}</td></tr>`;
         no++;
       });
     });
@@ -1847,9 +1921,9 @@
         const sec=SECTIONS.find(s=>s.id===entry.sectionId);
         const rincianText=entry.rincian||entry.catatan||'-';
         const catatanText=entry.rincian?(entry.catatan||'-'):'-';
-        logRows += `<tr><td>${esc(formatTanggal(entry.tanggalMulai,entry.tanggalSelesai))}</td><td style="text-align:center;">${sec?sec.roman:'-'}</td><td>${esc(kategori)}</td><td>${esc(rincianText)}</td><td style="text-align:center;">${esc(entry.jumlah)}</td><td>${esc(catatanText)}</td></tr>`;
+        logRows += `<tr><td>${esc(formatTanggal(entry.tanggalMulai,entry.tanggalSelesai))}</td><td style="text-align:center;">${sec?sec.roman:'-'}</td><td>${esc(kategori)}</td><td>${esc(rincianText)}</td><td style="text-align:center;">${esc(entry.jumlah)}</td><td>${linkify(catatanText)}</td></tr>`;
       });
-      lampiranHtml = `<p class="lamp-title">LAMPIRAN — RINCIAN CATATAN KERJA HARIAN</p><table><thead><tr><th style="width:90px;">Tanggal</th><th style="width:26px;">Kat.</th><th>Kategori Tugas</th><th>Uraian Kegiatan</th><th style="width:34px;">Jml</th><th>Eviden/Catatan</th></tr></thead><tbody>${logRows}</tbody></table>`;
+      lampiranHtml = `<p class="lamp-title">LAMPIRAN — RINCIAN CATATAN KERJA HARIAN</p><table class="tbl-lampiran"><colgroup><col style="width:9%;"><col style="width:4%;"><col style="width:15%;"><col style="width:33%;"><col style="width:4%;"><col style="width:35%;"></colgroup><thead><tr><th>Tanggal</th><th>Kat.</th><th>Kategori Tugas</th><th>Uraian Kegiatan</th><th>Jml</th><th>Eviden/Catatan</th></tr></thead><tbody>${logRows}</tbody></table>`;
     }
 
     const fotoHtml = await buildFotoAppendixHtml(monthEntries);
@@ -1981,6 +2055,8 @@
   table.pid td.k{ width:120pt; color:#6B6252; font-weight:bold; text-transform:uppercase; font-size:9pt; vertical-align:top; }
   table:not(.pid):not(.sig) th, table:not(.pid):not(.sig) td{ border:1pt solid #000000; padding:5pt 6pt; font-size:10pt; vertical-align:top; }
   table:not(.pid):not(.sig) th{ background-color:#0B4632; color:#FFFFFF; font-size:9pt; text-transform:uppercase; font-weight:bold; letter-spacing:0.3pt; text-align:center; }
+  table.tbl-lampiran{ table-layout:fixed; }
+  table.tbl-lampiran td{ word-wrap:break-word; }
   tr.grp-row td{ background-color:#B0812B; color:#FFFFFF; font-weight:bold; text-transform:uppercase; font-size:9.5pt; letter-spacing:0.3pt; }
   table.sig{ margin-top:28pt; }
   table.sig td{ border:none; text-align:center; font-size:10.8pt; vertical-align:top; padding:0 8pt; color:#232A21; line-height:1.3; }
@@ -2166,7 +2242,99 @@
     updateLogDateConstraints();
     panelTahunanLoaded = false;
     panelRhkLoaded = false;
+
+    await populateCopySourceMonthSelect();
   }
+
+  // ================= SALIN KATEGORI TUGAS DARI BULAN LAIN =================
+  function monthKeyOf(bulan, tahun){ return Number(tahun)*12 + BULAN.indexOf(bulan); }
+
+  async function findLatestMonthWithCategories(excludeBulan, excludeTahun){
+    const { data, error } = await sb.from('lkb_kategori_tugas')
+      .select('bulan, tahun').eq('user_id', currentUser.id);
+    if(error || !data || !data.length) return null;
+    const currentKey = monthKeyOf(excludeBulan, excludeTahun);
+    let best = null, bestKey = -1;
+    const seen = new Set();
+    data.forEach(row=>{
+      const key = monthKeyOf(row.bulan, row.tahun);
+      const sig = `${row.bulan}|${row.tahun}`;
+      if(key===currentKey || seen.has(sig)) return;
+      seen.add(sig);
+      if(key>bestKey){ bestKey=key; best={bulan:row.bulan, tahun:row.tahun}; }
+    });
+    return best;
+  }
+
+  async function populateCopySourceMonthSelect(){
+    const sel = document.getElementById('copySourceMonthSelect');
+    const bulan = document.getElementById('fBulan').value;
+    const tahun = document.getElementById('fTahun').value;
+    const { data } = await sb.from('lkb_kategori_tugas').select('bulan, tahun').eq('user_id', currentUser.id);
+    sel.innerHTML = '<option value="">— Pilih bulan sumber —</option>';
+    if(!data || !data.length) return;
+    const currentKey = monthKeyOf(bulan, tahun);
+    const seen = new Set();
+    const opts = [];
+    data.forEach(row=>{
+      const key = monthKeyOf(row.bulan, row.tahun);
+      const sig = `${row.bulan}|${row.tahun}`;
+      if(key===currentKey || seen.has(sig)) return;
+      seen.add(sig);
+      opts.push({label:`${row.bulan} ${row.tahun}`, bulan:row.bulan, tahun:row.tahun, key});
+    });
+    opts.sort((a,b)=> b.key-a.key); // terbaru dulu
+    opts.forEach(o=>{
+      const el = document.createElement('option');
+      el.value = `${o.bulan}|${o.tahun}`;
+      el.textContent = o.label;
+      sel.appendChild(el);
+    });
+    if(opts.length) sel.value = `${opts[0].bulan}|${opts[0].tahun}`; // otomatis pilih yang terbaru sebagai default
+  }
+
+  document.getElementById('btnCopyCategories').addEventListener('click', async ()=>{
+    const sel = document.getElementById('copySourceMonthSelect');
+    const statusEl = document.getElementById('copyCategoriesStatus');
+    if(!sel.value){ alert('Pilih dulu bulan sumbernya dari dropdown.'); return; }
+    const [srcBulan, srcTahun] = sel.value.split('|');
+    const btn = document.getElementById('btnCopyCategories');
+    const original = btn.textContent;
+    btn.textContent = 'Menyalin…'; btn.disabled = true;
+    statusEl.textContent = '';
+    try{
+      const { categories: srcCats } = await loadMonthData(srcBulan, srcTahun);
+      const bulan = document.getElementById('fBulan').value;
+      const tahun = Number(document.getElementById('fTahun').value);
+
+      // hindari duplikat: lewati kategori yang namanya sudah ada di bulan ini
+      const existingNames = new Set(
+        Array.from(document.querySelectorAll('#sectionsHost tbody tr'))
+          .map(tr=> tr.querySelector('[data-f="uraian"]').value.trim().toLowerCase())
+      );
+
+      let disalin=0, dilewati=0, i=0;
+      for(const c of srcCats){
+        const namaLower = (c.uraian||'').trim().toLowerCase();
+        if(namaLower && existingNames.has(namaLower)){ dilewati++; continue; }
+        const payload = {
+          id: rid(), user_id: currentUser.id, bulan, tahun, section_id: c.section_id,
+          uraian: c.uraian, target: c.target, satuan: c.satuan, link_eviden:'',
+          rhk_id: c.rhk_id, hitung_kuantitas: c.hitung_kuantitas!==false, urutan: Date.now()+i
+        };
+        const { error } = await sb.from('lkb_kategori_tugas').insert(payload);
+        if(error){ console.error(error); continue; }
+        disalin++; i++;
+      }
+      await loadMonth();
+      const pesan = `${disalin} kategori tugas disalin dari ${srcBulan} ${srcTahun}` + (dilewati>0?` (${dilewati} dilewati karena sudah ada)`:'') + '.';
+      setSaveStatus(pesan);
+      statusEl.textContent = pesan;
+    }catch(err){
+      alert('Gagal menyalin kategori. Coba lagi.');
+    }
+    btn.textContent = original; btn.disabled = false;
+  });
 
   document.getElementById('fBulan').addEventListener('change', async ()=>{ await loadMonth(); });
   document.getElementById('fTahun').addEventListener('change', async ()=>{ await loadMonth(); });
@@ -2216,6 +2384,140 @@
       await onLoggedIn(data.session.user);
     }
   })();
+
+  // ================= IMPORT DATA LAMA (dari backup .json versi offline) =================
+  function parseBulanTahunKey(key){
+    // key format lama: "Juli 2026"
+    const parts = key.trim().split(/\s+/);
+    if(parts.length<2) return null;
+    const tahun = Number(parts[parts.length-1]);
+    const bulan = parts.slice(0, -1).join(' ');
+    if(!BULAN.includes(bulan) || !tahun) return null;
+    return {bulan, tahun};
+  }
+
+  async function dataUriToBlob(dataUri){
+    const res = await fetch(dataUri);
+    return await res.blob();
+  }
+
+  async function importLegacyBackup(file){
+    const statusEl = document.getElementById('importLegacyStatus');
+    let backup;
+    try{
+      const text = await file.text();
+      backup = JSON.parse(text);
+    }catch(err){
+      statusEl.textContent = 'Berkas tidak valid atau rusak.';
+      return;
+    }
+    const legacyState = backup && backup.state;
+    if(!legacyState || !legacyState.months){
+      statusEl.textContent = 'Format berkas ini tidak dikenali sebagai backup Buku LKB.';
+      return;
+    }
+
+    const legacyRhk = legacyState.rhkList || [];
+    const monthKeys = Object.keys(legacyState.months).filter(k=> parseBulanTahunKey(k));
+    let totalKategori=0, totalLog=0;
+    monthKeys.forEach(k=>{
+      const m = legacyState.months[k];
+      Object.values(m.sections||{}).forEach(rows=> totalKategori += (rows||[]).length);
+      totalLog += (m.dailyLog||[]).length;
+    });
+
+    const pesanKonfirmasi = `Import ${legacyRhk.length} RHK, ${totalKategori} kategori tugas, dan ${totalLog} catatan harian dari ${monthKeys.length} bulan (${monthKeys.join(', ')})?\n\nData yang sudah ada di sistem cloud TIDAK akan ditimpa/dihapus.`;
+    if(!confirm(pesanKonfirmasi)) return;
+
+    const btn = document.getElementById('btnImportLegacy');
+    btn.disabled = true;
+    statusEl.textContent = 'Mengimport RHK…';
+
+    try{
+      // 1) RHK
+      for(const r of legacyRhk){
+        const payload = {
+          id: r.id, user_id: currentUser.id, nama: r.nama, jenis: r.jenis||'Utama', catatan: r.catatan||'',
+          kuantitas_satuan: (r.kuantitas&&r.kuantitas.satuan)||'', kuantitas_target: (r.kuantitas&&r.kuantitas.target)||'',
+          kualitas_satuan: (r.kualitas&&r.kualitas.satuan)||'', kualitas_target: (r.kualitas&&r.kualitas.target)||'',
+          waktu_satuan: (r.waktu&&r.waktu.satuan)||'Bulan', waktu_target: (r.waktu&&r.waktu.target)||'12',
+          manual_realisasi: r.manualRealisasi || {kualitas:{TW1:'',TW2:'',TW3:'',TW4:''}, waktu:{TW1:'',TW2:'',TW3:'',TW4:''}},
+          updated_at: new Date().toISOString()
+        };
+        const { error } = await sb.from('lkb_rhk').upsert(payload, {onConflict:'id'});
+        if(error) console.error('RHK', r.id, error);
+      }
+
+      // 2) Kategori Tugas + 3) Catatan Harian, per bulan
+      const legacyPhotos = backup.photos || {};
+      let doneKategori=0, doneLog=0, doneFoto=0;
+
+      for(const key of monthKeys){
+        const bt = parseBulanTahunKey(key);
+        const m = legacyState.months[key];
+
+        for(const secId of Object.keys(m.sections||{})){
+          const rows = m.sections[secId] || [];
+          for(const r of rows){
+            // format lama: [uraian, target, real, satuan, link, rowId, rhkId, hitungKuantitas]
+            const [uraian, target, , satuan, link, rowId, rhkId, hitungKuantitas] = r;
+            const payload = {
+              id: rowId, user_id: currentUser.id, bulan: bt.bulan, tahun: bt.tahun, section_id: secId,
+              uraian: uraian||'', target: Number(target)||0, satuan: satuan||'', link_eviden: link||'',
+              rhk_id: rhkId || null, hitung_kuantitas: hitungKuantitas==='0'?false:true, urutan: Date.now()+doneKategori,
+              updated_at: new Date().toISOString()
+            };
+            const { error } = await sb.from('lkb_kategori_tugas').upsert(payload, {onConflict:'id'});
+            if(error){ console.error('Kategori', rowId, error); continue; }
+            doneKategori++;
+          }
+        }
+        statusEl.textContent = `Mengimport kategori tugas… (${doneKategori}/${totalKategori})`;
+
+        for(const en of (m.dailyLog||[])){
+          let hasPhoto = false, fotoPath = null;
+          if(en.hasPhoto && legacyPhotos[en.id]){
+            try{
+              const blob = await dataUriToBlob(legacyPhotos[en.id]);
+              fotoPath = await uploadPhoto(en.id, blob);
+              hasPhoto = true;
+              doneFoto++;
+            }catch(err){ console.error('Foto', en.id, err); }
+          }
+          const payload = {
+            id: en.id, user_id: currentUser.id, kategori_tugas_id: en.rowId,
+            tanggal_mulai: en.tanggalMulai, tanggal_selesai: en.tanggalSelesai||en.tanggalMulai,
+            jumlah: Number(en.jumlah)||0, rincian: en.rincian||'', catatan: en.catatan||'',
+            has_photo: hasPhoto, foto_keterangan: en.fotoKeterangan||'', foto_path: fotoPath
+          };
+          const { error } = await sb.from('lkb_daily_log').upsert(payload, {onConflict:'id'});
+          if(error){ console.error('DailyLog', en.id, error); continue; }
+          doneLog++;
+          statusEl.textContent = `Mengimport catatan harian… (${doneLog}/${totalLog})`;
+        }
+      }
+
+      statusEl.textContent = `✅ Selesai! ${legacyRhk.length} RHK, ${doneKategori} kategori tugas, ${doneLog} catatan harian, ${doneFoto} foto berhasil diimport.`;
+
+      // muat ulang tampilan supaya data baru langsung terlihat
+      rhkList = await loadRhkList();
+      await loadMonth();
+    }catch(err){
+      console.error(err);
+      statusEl.textContent = 'Terjadi kendala saat import. Sebagian data mungkin sudah masuk — coba jalankan lagi (aman diulang).';
+    }
+    btn.disabled = false;
+  }
+
+  document.getElementById('btnImportLegacy').addEventListener('click', ()=>{
+    document.getElementById('legacyFileInput').click();
+  });
+  document.getElementById('legacyFileInput').addEventListener('change', async (e)=>{
+    const file = e.target.files[0];
+    if(!file) return;
+    await importLegacyBackup(file);
+    e.target.value = '';
+  });
 
   // ================= PWA: Install ke Perangkat =================
   if('serviceWorker' in navigator){
